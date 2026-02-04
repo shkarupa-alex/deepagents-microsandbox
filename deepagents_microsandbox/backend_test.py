@@ -14,9 +14,11 @@ from microsandbox import PythonSandbox
 from deepagents_microsandbox import MicrosandboxBackend
 from deepagents_microsandbox import MicrosandboxBackend as Backend
 from deepagents_microsandbox.conftest import dev_server_available
+import pytest_asyncio
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Generator
+    from pytest_mock import MockerFixture
 
 
 @pytest.fixture
@@ -25,38 +27,24 @@ def sandbox_name() -> str:
     return f"test-backend-{uuid.uuid4().hex[:8]}"
 
 
-@pytest.fixture
-def backend(
+@pytest_asyncio.fixture
+async def backend(
     server_url: str,
     api_key: str | None,
     sandbox_name: str,
     mock_sandbox: MagicMock,
-) -> Generator[MicrosandboxBackend, None, None]:
+) -> AsyncGenerator[MicrosandboxBackend, None]:
     if not dev_server_available():
         yield Backend(mock_sandbox, f"test/{sandbox_name}")
         return
 
-    async def create_and_run() -> AsyncGenerator[Backend]:
-        async with PythonSandbox.create(
-            server_url=server_url,
-            namespace="test",
-            name=sandbox_name,
-            api_key=api_key,
-        ) as sandbox:
-            yield Backend(sandbox, f"test/{sandbox_name}")
-
-    loop = asyncio.new_event_loop()
-    gen = create_and_run()
-    sandbox_context = loop.run_until_complete(gen.__anext__())
-
-    yield sandbox_context
-
-    try:
-        loop.run_until_complete(gen.__anext__())
-    except StopAsyncIteration:
-        pass
-    finally:
-        loop.close()
+    async with PythonSandbox.create(
+        server_url=server_url,
+        namespace="test",
+        name=sandbox_name,
+        api_key=api_key,
+    ) as sandbox:
+        yield Backend(sandbox, f"test/{sandbox_name}")
 
 
 def test_backend_imports() -> None:
@@ -148,6 +136,14 @@ def test_download_files_is_directory(mock_sandbox: MagicMock) -> None:
     mock_sandbox.command.run = AsyncMock(return_value=mock_result)
 
     backend = MicrosandboxBackend(mock_sandbox, "test/mock")
+    # In async tests with pytest-asyncio, we should use `await` if the method is async,
+    # but `download_files` is synchronous (wrapping `command.run` calls).
+    # Wait, `download_files` calls `execute` which is synchronous wrapper?
+    # Let's check MicrosandboxBackend definition in provider.py... NO, it's not shown.
+    # Assuming `download_files` is synchronous as per usage `responses = backend.download_files(...)`.
+    # Yes, usage shows it's synchronous.
+    
+    responses = backend.download_files(["/tmp"])
     responses = backend.download_files(["/tmp"])
 
     assert len(responses) == 1
